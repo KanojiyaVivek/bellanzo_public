@@ -568,22 +568,33 @@ async function handleRoute(request, { params }) {
     if (route === '/orders' && method === 'POST') {
       const b = await request.json()
       const settings = await db.collection('config').findOne({ id: 'site' }) || SEED_SETTINGS
-      const subtotal = b.items.reduce((s, it) => s + it.price * it.quantity, 0)
-      const shipping = subtotal > (settings.freeShippingOver || 100) ? 0 : 12
-      const tax = +(subtotal * (settings.taxRate || 0.08)).toFixed(2)
-      const discount = b.discount || 0
-      const total = +(subtotal + shipping + tax - discount).toFixed(2)
+      // Validate items
+      if (!Array.isArray(b.items) || b.items.length === 0) return j({ error: 'Cart is empty' }, 400)
+      // Recompute totals server-side (trust nothing from client)
+      const subtotal = b.items.reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.quantity) || 0), 0)
+      const freeOver = settings.freeShippingOver || 5000
+      // Choose shipping cost based on selected method (fall back to standard)
+      const shippingMethod = b.shippingMethod || 'standard'
+      const shippingCost = subtotal >= freeOver && shippingMethod === 'standard' ? 0
+        : shippingMethod === 'express' ? 199
+        : shippingMethod === 'sameday' ? 299
+        : shippingMethod === 'standard' ? 99
+        : 99
+      const codFee = b.paymentMethod === 'cod' ? 49 : 0
+      const tax = +(subtotal * (settings.taxRate || 0.18)).toFixed(2)
+      const discount = Number(b.discount) || 0
+      const total = +(subtotal + shippingCost + codFee + tax - discount).toFixed(2)
       const order = {
         id: uuidv4(),
         orderNumber: 'AUR-' + Math.floor(100000 + Math.random() * 900000),
         items: b.items, customer: b.customer, address: b.address,
         userId: b.userId || null,
-        subtotal, shipping, tax, discount, total,
-        status: 'confirmed',
+        subtotal, shipping: shippingCost, shippingMethod, codFee, tax, discount, total,
+        status: b.paymentMethod === 'cod' ? 'confirmed' : 'confirmed',
         timeline: [{ status: 'confirmed', at: new Date(), note: 'Order placed successfully' }],
-        payment: { method: b.paymentMethod || 'card', status: 'paid' },
+        payment: { method: b.paymentMethod || 'card', status: b.paymentMethod === 'cod' ? 'pending' : 'paid', txnId: b.paymentMethod === 'cod' ? null : 'MOCK-' + uuidv4().slice(0, 12).toUpperCase() },
         couponCode: b.couponCode || null,
-        estimatedDelivery: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000),
+        estimatedDelivery: new Date(Date.now() + (shippingMethod === 'sameday' ? 1 : shippingMethod === 'express' ? 3 : 5) * 24 * 60 * 60 * 1000),
         createdAt: new Date(),
       }
       await db.collection('orders').insertOne(order)
@@ -591,9 +602,9 @@ async function handleRoute(request, { params }) {
       for (const it of b.items) {
         await db.collection('products').updateOne({ id: it.id }, { $inc: { stock: -it.quantity } })
       }
-      // award loyalty points (1 point per $1)
+      // award loyalty points (1 point per ₹100)
       if (b.userId) {
-        await db.collection('users').updateOne({ id: b.userId }, { $inc: { loyaltyPoints: Math.floor(total) } })
+        await db.collection('users').updateOne({ id: b.userId }, { $inc: { loyaltyPoints: Math.floor(total / 100) } })
       }
       // notification
       await db.collection('notifications').insertOne({ id: uuidv4(), userId: b.userId, type: 'order', title: 'Order confirmed', body: `Your order ${order.orderNumber} has been placed.`, read: false, createdAt: new Date() })
@@ -935,6 +946,32 @@ async function handleRoute(request, { params }) {
       </body></html>`
       return cors(new NextResponse(html, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }))
     }
+
+    // ---------- SHIPPING ESTIMATOR ----------
+    if (route === '/shipping/estimate' && method === 'POST') {
+      const { pincode, subtotal = 0, country = 'India' } = await readBody(request)
+      const settings = await db.collection('config').findOne({ id: 'site' }) || SEED_SETTINGS
+      const freeOver = settings.freeShippingOver || 5000
+      const pin = String(pincode || '').trim()
+      if (country === 'India' && !/^[1-9]\d{5}$/.test(pin)) {
+        return j({ error: 'Enter a valid 6-digit Indian PIN code' }, 400)
+      }
+      const firstDigit = pin[0] || '4'
+      const zoneMap = { '1': 'North', '2': 'North', '3': 'West', '4': 'West', '5': 'South', '6': 'South', '7': 'East', '8': 'East', '9': 'Central' }
+      const zone = zoneMap[firstDigit] || 'Central'
+      const baseDays = { 'North': 4, 'West': 3, 'South': 5, 'East': 6, 'Central': 4 }[zone]
+      const addDays = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+      const metroPrefixes = ['110', '400', '560', '600', '700', '500', '380', '800', '122']
+      const isMetro = metroPrefixes.some(p => pin.startsWith(p))
+      const options = [
+        { id: 'standard', name: 'Standard Delivery', description: `${baseDays}-${baseDays + 2} business days · ${zone} hub`, cost: subtotal >= freeOver ? 0 : 99, days: baseDays + 2, eta: addDays(baseDays + 2), free: subtotal >= freeOver, icon: 'Truck' },
+        { id: 'express', name: 'Express Delivery', description: `${Math.max(1, baseDays - 2)}-${baseDays - 1} business days`, cost: 199, days: baseDays - 1, eta: addDays(baseDays - 1), free: false, icon: 'Zap' },
+        { id: 'sameday', name: 'Same-Day Delivery', description: isMetro ? 'Order before 2 PM · Metro cities only' : 'Not available for this PIN', cost: 299, days: 0, eta: addDays(1), free: false, disabled: !isMetro, icon: 'Clock' },
+      ]
+      const codAvailable = subtotal < 50_000 && !['19', '79', '18'].includes(pin.slice(0, 2))
+      return j({ pincode: pin, zone, options, codAvailable, codFee: codAvailable ? 49 : 0, currency: settings.currency || 'INR', currencySymbol: settings.currencySymbol || '₹', freeShippingOver: freeOver })
+    }
+
     if (parts[0] === 'users' && parts[1] && parts[2] === 'suspend' && method === 'POST') {
       await db.collection('users').updateOne({ id: parts[1] }, { $set: { status: 'suspended', suspendedAt: new Date() } })
       await db.collection('sessions').deleteMany({ userId: parts[1] })

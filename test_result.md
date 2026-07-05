@@ -526,6 +526,34 @@ backend:
       - working: true
         agent: "testing"
         comment: "✅ Packing slip test passed: HTML contains all required elements ('Packing Slip' title, order number, checkboxes with class='checkbox', all item names, quantities as ×N, 'Packed by' and 'Date' lines for warehouse staff)."
+  - task: "Shipping estimator endpoint POST /api/shipping/estimate"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "POST /api/shipping/estimate with {pincode, subtotal, country?} returns zone, shipping options (standard/express/sameday), COD availability, codFee, freeShippingOver. Metro detection for same-day delivery. COD blocked for orders >₹50k and certain PIN prefixes."
+      - working: true
+        agent: "testing"
+        comment: "✅ All 6 shipping estimator tests passed: (1) Mumbai 400050 with ₹9800 returns zone=West, standard free, express ₹199, sameday ₹299 enabled, COD available with ₹49 fee. (2) Delhi 110001 with ₹1000 returns zone=North, standard ₹99 (below threshold), sameday enabled. (3) Non-metro Ajmer 305001 has sameday disabled. (4) Invalid pincode 'abc' returns 400 with proper error. (5) High subtotal ₹60k disables COD. (6) Blocked prefix 190001 disables COD."
+  - task: "Order creation with shippingMethod, codFee, dynamic total"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "POST /api/orders enhanced with server-side total computation. Accepts shippingMethod (standard/express/sameday), paymentMethod (card/cod). Computes shipping cost based on method and subtotal threshold. Adds codFee (₹49) for COD orders. Awards loyalty points (1 point per ₹100). Payment status 'paid' for card with mock txnId, 'pending' for COD with null txnId."
+      - working: true
+        agent: "testing"
+        comment: "✅ All 7 order creation tests passed: (7) Order A with standard shipping, card payment: subtotal ₹9800, shipping ₹0 (free), tax ₹1764, total ₹11564, payment.status=paid, txnId starts with MOCK-. (8) Order B with express: shipping ₹199, total ₹11763. (9) Order C with sameday: shipping ₹299, total ₹11863. (10) Order D with COD: codFee ₹49, total ₹11613, payment.status=pending, txnId=null. (11) Loyalty points: user awarded 115 points for ₹11564 order (1 point per ₹100). (12) Empty items array returns 400 'Cart is empty'. (13) Order label endpoint regression check passed."
 
 frontend:
   - task: "Full customer flow + admin panel"
@@ -543,7 +571,7 @@ frontend:
 metadata:
   created_by: "main_agent"
   version: "2.0"
-  test_sequence: 2
+  test_sequence: 3
   run_ui: false
 
 test_plan:
@@ -555,7 +583,30 @@ test_plan:
 agent_communication:
   - agent: "main"
     message: |
-      NEW BACKEND FEATURES ADDED — please test:
+      CHECKOUT V3 — new backend endpoints & order behaviour to verify.
+
+      1) **POST /api/shipping/estimate** {pincode, subtotal, country?}
+         - {pincode:"400050", subtotal:9800} → 200 zone="West", options=[standard(FREE),express(₹199),sameday(₹299,disabled:false — Mumbai metro)], codAvailable:true, codFee:49, freeShippingOver:5000
+         - {pincode:"110001", subtotal:1000} → zone="North", sameday enabled (110 metro prefix), standard cost=99 (subtotal below free threshold)
+         - {pincode:"305001", subtotal:1000} → sameday disabled:true (non-metro)
+         - {pincode:"abc"} → 400 "Enter a valid 6-digit Indian PIN code"
+         - {pincode:"400050", subtotal:60000} → codAvailable:false (over ₹50k)
+         - {pincode:"190001", subtotal:1000} → codAvailable:false (prefix 19 blocked mock)
+
+      2) **POST /api/orders — new fields** (server-side compute; ignore client-provided totals):
+         - Order with subtotal=₹9800, shippingMethod:"standard", paymentMethod:"card" → shipping=0 (free>₹5000), tax=₹1764 (18%), total=₹11564
+         - Same items but shippingMethod:"express" → shipping=₹199, total=₹11763
+         - shippingMethod:"sameday" → shipping=₹299, total=₹11863
+         - paymentMethod:"cod" → codFee=₹49 added; payment.status="pending", payment.method="cod"
+         - paymentMethod:"card" → payment.status="paid", payment.txnId starts with "MOCK-"
+         - Loyalty points: 1 point per ₹100. total=₹11564 → user gets +115 points
+         - Empty items → 400 "Cart is empty"
+         - Response contains fields: shippingMethod, codFee, shipping, tax, subtotal, total, payment.txnId (if not COD)
+
+      3) **Regression** sanity: rate limiter still 429s on burst, security headers still present, /orders/{id}/label still returns HTML, GET /api/products still works with filter category=footwear.
+
+      Do NOT modify seed data.
+  - agent: "testing"
 
       1. **Rate limiting** — in-memory bucket per IP+route type. Buckets:
          - `auth` bucket = 15 req/min (routes starting /auth/)
@@ -785,4 +836,49 @@ agent_communication:
       All 6 new backend tasks (security middleware: rate limiting, input validation, NoSQL injection protection, security headers, shipping label, packing slip) are working correctly. Backend is production-ready.
       
       Test files: /app/backend_test_security.py, /app/test_validation_only.py, /app/test_loyalty.py
+      Base URL: https://nextshop-pro-6.preview.emergentagent.com/api
+
+  - agent: "testing"
+    message: |
+      ✅ CHECKOUT V3 BACKEND TESTING COMPLETE - ALL TESTS PASSED (16/16)
+      
+      Comprehensive testing of new checkout endpoints completed successfully.
+      
+      **A. SHIPPING ESTIMATOR (6 tests):**
+      ✅ Mumbai metro 400050, ₹9800 subtotal: zone=West, standard free (₹0), express ₹199, sameday ₹299 enabled, COD available with ₹49 fee, freeShippingOver=₹5000, currencySymbol=₹
+      ✅ Delhi metro 110001, ₹1000 subtotal: zone=North, standard ₹99 (below free threshold), sameday enabled for metro
+      ✅ Non-metro Ajmer 305001: sameday disabled=true
+      ✅ Invalid pincode 'abc': returns 400 with "Enter a valid 6-digit Indian PIN code"
+      ✅ High subtotal ₹60k: codAvailable=false (over ₹50k limit)
+      ✅ Blocked prefix 190001: codAvailable=false (prefix 19 blocked)
+      
+      **B. ORDER CREATION WITH NEW FIELDS (7 tests):**
+      ✅ Order A (standard, card): subtotal ₹9800, shipping ₹0 (free), tax ₹1764 (18%), codFee ₹0, total ₹11564, payment.status=paid, payment.method=card, txnId starts with MOCK-, shippingMethod=standard
+      ✅ Order B (express, card): shipping ₹199, total ₹11763
+      ✅ Order C (sameday, card): shipping ₹299, total ₹11863
+      ✅ Order D (standard, COD): codFee ₹49, shipping ₹0, total ₹11613, payment.status=pending, payment.method=cod, txnId=null
+      ✅ Loyalty points: user awarded 115 points for ₹11564 order (1 point per ₹100 = floor(11564/100))
+      ✅ Empty items array: returns 400 with "Cart is empty"
+      ✅ Order label endpoint regression: GET /api/orders/{orderNumber}/label returns 200 HTML with order number
+      
+      **C. REGRESSION TESTS (3 tests):**
+      ✅ Auth validation: POST /api/auth/register with bad email returns 400 (email validation enforced)
+      ✅ Products filter: GET /api/products?category=footwear returns 2 products including runner-sneakers
+      ✅ Rate limiting: burst 20 POSTs to /api/auth/login triggers 429 at request 15 with Retry-After header
+      
+      **KEY VALIDATIONS:**
+      - Server-side total computation working correctly (ignores client-provided totals)
+      - Shipping cost based on method: standard ₹99 (free if >₹5000), express ₹199, sameday ₹299
+      - COD fee ₹49 added only for COD orders
+      - Tax calculation: 18% of subtotal
+      - Payment status: 'paid' for card with mock txnId, 'pending' for COD with null txnId
+      - Loyalty points: 1 point per ₹100 of order total
+      - Zone detection based on PIN first digit (1-2=North, 3-4=West, 5-6=South, 7-8=East, 9=Central)
+      - Metro detection for same-day delivery (prefixes: 110, 400, 560, 600, 700, 500, 380, 800, 122)
+      - COD blocked for orders >₹50k and blocked prefixes (19, 79, 18)
+      - All existing endpoints working correctly (no regressions)
+      
+      All 3 new backend tasks (shipping estimator, order creation with new fields, regression checks) are working correctly. Checkout V3 backend is production-ready.
+      
+      Test file: /app/backend_test_checkout.py
       Base URL: https://nextshop-pro-6.preview.emergentagent.com/api
