@@ -249,6 +249,9 @@ test_plan:
   test_priority: "high_first"
 
 agent_communication:
+  - agent: "testing"
+    message: |
+      All 31/31 backend tests passed. Categories, products (list/filter/search/sort), product detail with related, auth (login/register + duplicate check), orders (create/list/status update), coupons validation, admin stats, and admin product CRUD are all working. Regression test file saved at /app/backend_test.py.
   - agent: "main"
     message: |
       Aurora e-commerce MVP is up. All backend endpoints implemented as documented above with seed data (25 products, 6 categories, 1 admin user). Please test the backend end-to-end:
