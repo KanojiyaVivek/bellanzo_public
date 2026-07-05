@@ -1,22 +1,17 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { useStore, Navbar, HomeView, ShopView } from '@/lib/aurora-core'
+import { useStore, Navbar, HomeView, ShopView, SettingsProvider } from '@/lib/aurora-core'
 import { ProductDetailView, CartView, CheckoutView, OrderSuccessView, LoginView, WishlistView } from '@/lib/aurora-shop'
 import { AccountView, CMSPageView, BlogListView, BlogDetailView } from '@/lib/aurora-account'
 import { AdminView, Footer } from '@/lib/aurora-admin'
 import { Button } from '@/components/ui/button'
 
-function App() {
+function AppBody() {
   const store = useStore()
   const [route, setRoute] = useState({ name: 'home' })
   const openProduct = (product) => setRoute({ name: 'product', slug: product.slug || product.id })
   useEffect(() => { window.scrollTo(0, 0) }, [route.name, route.slug])
-  // Cmd+K quick open search
-  useEffect(() => {
-    const h = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); document.querySelector('[data-search-trigger]')?.click() } }
-    window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h)
-  }, [])
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -40,6 +35,10 @@ function App() {
       {route.name !== 'admin' && <Footer setRoute={setRoute} />}
     </div>
   )
+}
+
+function App() {
+  return <SettingsProvider><AppBody /></SettingsProvider>
 }
 
 export default App
