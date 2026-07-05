@@ -12,33 +12,21 @@ Build a modern, production-ready full-stack e-commerce platform comparable to My
 ## Delivered Features
 ### Storefront
 - Landing page (hero, marquee, categories, trending, promo, new arrivals, top-rated, deals, brands, testimonials, newsletter — all sections DB-configurable)
-- Shop listing with filters (category, brand, price, tag), sort, pagination
-- Product Detail Page with:
-  - Image gallery, price/MRP/discount, rating, stock badge
-  - **Dynamic variant selector** — driven by `attribute_schemas` per category (color renders as swatches with hex mapping, size as pills, size-chart CTA)
-  - **Schema-driven Specifications** — non-variant fields displayed in labeled order
-  - Related products, frequently-bought-together, review list
-- Cart with coupon validation
-- Checkout (address form + saved addresses, order summary)
+- Shop listing with filters (category, brand, price 0–₹1L, tag), sort, pagination
+- Product Detail Page with dynamic variant selector (color swatches + size pills driven by attribute_schemas)
+- **Multi-step Checkout wizard**: Address → Shipping → Payment → Review
+  - Field-level validation (email regex, Indian mobile 10-digit, PIN 6-digit)
+  - Live shipping estimator (Standard/Express/Same-Day) via `/api/shipping/estimate` — PIN-based zones + metro detection
+  - COD auto-disabled for orders > ₹50k or restricted PIN prefixes
+  - MOCKED payment: Luhn card validation, brand detection (Visa/Mastercard/Amex/RuPay), UPI regex, COD ₹49 fee
+  - Order review with editable back-navigation to each step
+  - Server-side total recompute (client can't tamper)
+- Cart with dynamic INR summary, GST 18%, free-ship progress bar
 - Wishlist, Login/Register, Order success, Order history
-- CMS pages (About, Contact, Privacy, Terms, Returns, Shipping, FAQ, Careers, Help) with markdown rendering
-- Blog list + detail
+- CMS pages, Blog list/detail
 
 ### Admin CMS
-- Dashboard with KPIs & 7-day sales chart
-- Products CRUD with **dynamic category-driven attribute schema form**
-- Orders panel with status updates, timeline
-  - **Invoice**, **Shipping Label** (with SVG barcode + QR), **Packing Slip** (printable) — all HTML print-ready
-- Users management (suspend, delete, reset password)
-- Brands CRUD
-- Categories management
-- Attribute Schema editor (per-category custom fields)
-- CMS Pages editor
-- FAQs editor
-- Blog editor
-- Banners
-- Site settings (branding, announcement, currency, social, tax, shipping)
-- Analytics (advanced metrics)
+- Dashboard, Products CRUD (dynamic attribute form), Orders (Invoice/Label/Packing print), Users (suspend/reset), Brands, Categories, Attribute Schemas, CMS Pages, FAQs, Blog, Banners, Settings, Analytics
 
 ### Security (NEW)
 - **Rate limiting** — per-IP, 3 buckets (auth 15/min, write 60/min, default 120/min); returns 429 with `Retry-After`
